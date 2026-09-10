@@ -63,20 +63,20 @@ useHead(() => ({
       <p class="ref-label !text-paper-200 mb-2">{{ t.tldr }}</p>
       <ul class="space-y-2">
         <li v-for="(pt, i) in tldr" :key="i" class="text-sm leading-relaxed flex gap-2">
-          <span class="opacity-60">-</span><span>{{ pt }}</span>
+          <span class="opacity-60">-</span><span v-html="renderLiteMarkdown(pt)"></span>
         </li>
       </ul>
     </div>
 
     <div class="mt-6 flex flex-col gap-4">
-      <p v-for="(paragraph, i) in bodyParagraphs" :key="i" class="leading-relaxed text-ink-800">{{ paragraph }}</p>
+      <div v-for="(paragraph, i) in bodyParagraphs" :key="i" class="leading-relaxed text-ink-800" v-html="renderLiteMarkdown(paragraph)"></div>
     </div>
 
     <div v-if="steps.length" class="mt-6">
       <p class="ref-label mb-2">{{ t.steps }}</p>
       <ol class="space-y-2">
         <li v-for="(s, i) in steps" :key="i" class="flex gap-2 text-ink-800 leading-relaxed">
-          <span class="font-mono text-stamp-600 font-bold shrink-0">{{ i + 1 }}.</span><span>{{ s }}</span>
+          <span class="font-mono text-stamp-600 font-bold shrink-0">{{ i + 1 }}.</span><span v-html="renderLiteMarkdown(s)"></span>
         </li>
       </ol>
     </div>

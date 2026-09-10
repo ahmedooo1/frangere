@@ -64,7 +64,7 @@ const formattedDate = computed(() => {
       <ul class="space-y-1.5">
         <li v-for="(point, i) in tldr" :key="i" class="text-sm leading-relaxed flex gap-2">
           <span class="opacity-60">-</span>
-          <span>{{ point }}</span>
+          <span v-html="renderLiteMarkdown(point)"></span>
         </li>
       </ul>
     </div>
@@ -74,7 +74,7 @@ const formattedDate = computed(() => {
       <ol class="space-y-1.5">
         <li v-for="(step, i) in steps" :key="i" class="text-sm text-ink-800 flex gap-2 leading-relaxed">
           <span class="font-mono text-stamp-600 font-bold shrink-0">{{ i + 1 }}.</span>
-          <span>{{ step }}</span>
+          <span v-html="renderLiteMarkdown(step)"></span>
         </li>
       </ol>
     </div>
