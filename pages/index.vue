@@ -1,9 +1,15 @@
 <script setup lang="ts">
 const { t, locale } = useLocale()
 
-const search = ref('')
-const category = ref('')
-const page = ref(1)
+const route = useRoute()
+const router = useRouter()
+
+// L'état de la liste vit dans l'URL (?page=3&category=…&q=…) : le retour
+// depuis un article revient sur la même page, au même endroit.
+const firstQuery = (v: unknown) => (Array.isArray(v) ? v[0] : v)
+const search = ref(String(firstQuery(route.query.q) ?? ''))
+const category = ref(String(firstQuery(route.query.category) ?? ''))
+const page = ref(Math.max(1, Number.parseInt(String(firstQuery(route.query.page) ?? '1'), 10) || 1))
 
 const debouncedSearch = refDebounced(search, 350)
 
@@ -32,6 +38,23 @@ const categories = computed(() =>
 watch([search, category], () => {
   page.value = 1
 })
+
+watch(query, (q) => {
+  router.replace({
+    query: {
+      ...(q.q ? { q: q.q } : {}),
+      ...(q.category ? { category: q.category } : {}),
+      ...(q.page > 1 ? { page: String(q.page) } : {})
+    }
+  })
+})
+
+const listTop = ref<HTMLElement | null>(null)
+
+function goToPage(p: number) {
+  page.value = p
+  listTop.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 const articles = computed(() => data.value?.items || [])
 const pagination = computed(() => data.value?.pagination)
@@ -67,7 +90,7 @@ useHead({
       </div>
     </section>
 
-    <div class="mx-auto max-w-5xl px-4 sm:px-6 py-8 flex flex-col gap-6">
+    <div ref="listTop" class="mx-auto max-w-5xl px-4 sm:px-6 py-8 flex flex-col gap-6 scroll-mt-16">
       <div class="flex flex-col sm:flex-row gap-4 sm:items-center sm:justify-between">
         <SearchBar v-model="search" class="sm:max-w-sm w-full" />
         <CategoryFilter v-model="category" :categories="categories" />
@@ -89,19 +112,13 @@ useHead({
         <ArticleCard v-for="article in articles" :key="article.id" :article="article" />
       </div>
 
-      <!-- Pagination -->
-      <div v-if="pagination && pagination.totalPages > 1" class="flex items-center justify-center gap-2 pt-4">
-        <button
-          v-for="p in pagination.totalPages"
-          :key="p"
-          type="button"
-          class="h-9 w-9 rounded-full font-mono text-sm border-2 transition-colors"
-          :class="p === pagination.page ? 'bg-ink-800 text-paper-50 border-ink-800' : 'border-line text-ink-800 hover:border-ink-600'"
-          @click="page = p"
-        >
-          {{ p }}
-        </button>
-      </div>
+      <Pagination
+        v-if="pagination && pagination.totalPages > 1"
+        :page="pagination.page"
+        :total-pages="pagination.totalPages"
+        class="pt-4"
+        @update:page="goToPage"
+      />
     </div>
   </div>
 </template>

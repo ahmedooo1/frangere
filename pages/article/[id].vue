@@ -2,6 +2,14 @@
 const { t, locale } = useLocale()
 const { shareArticle } = useShare()
 const route = useRoute()
+const router = useRouter()
+
+// Arrivé depuis la liste : on y retourne par l'historique, ce qui garde la
+// page et la position. Arrivé directement (lien partagé) : accueil.
+function goBack() {
+  if (router.options.history.state.back) router.back()
+  else navigateTo('/')
+}
 
 const { data: article, error } = await useFetch(`/api/articles/${route.params.id}`)
 
@@ -40,7 +48,7 @@ useHead(() => ({
 
 <template>
   <div v-if="article" class="mx-auto max-w-2xl px-4 sm:px-6 py-10">
-    <NuxtLink to="/" class="text-sm text-slate hover:text-ink-800 flex w-fit items-center gap-1.5 mb-6">
+    <NuxtLink to="/" class="text-sm text-slate hover:text-ink-800 flex w-fit items-center gap-1.5 mb-6" @click.prevent="goBack">
       <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rtl:-scale-x-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M15 18l-6-6 6-6" />
       </svg>
