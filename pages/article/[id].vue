@@ -27,8 +27,15 @@ const categoryLabel = computed(() =>
   isAr.value ? article.value?.category.labelAr : article.value?.category.labelFr
 )
 
-const description = computed(() => tldr.value?.[0] || body.value?.slice(0, 160) || '')
-const canonicalUrl = computed(() => `https://frangere.aaweb.fr/article/${route.params.id}`)
+// Link previews (WhatsApp, Facebook, X...) read these tags: strip the
+// light Markdown the AI writes so "**" never shows up in the preview.
+const plain = (text: string) => text.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
+const description = computed(() => plain(tldr.value?.[0] || body.value?.slice(0, 200) || '').slice(0, 200))
+const canonicalUrl = computed(() => articleUrl(String(route.params.id)))
+// The article's own photo, served from our domain (absolute URL, as
+// crawlers require). Without one, the site-wide og-image.png set in
+// nuxt.config.ts stays in place with its dimensions.
+const previewImage = computed(() => (article.value?.imageUrl ? articleImageUrl(article.value.id) : null))
 
 useHead(() => ({
   title: title.value ? `${title.value} · Frangère` : 'Frangère',
@@ -38,7 +45,21 @@ useHead(() => ({
     { property: 'og:title', content: title.value || 'Frangère' },
     { property: 'og:description', content: description.value },
     { property: 'og:url', content: canonicalUrl.value },
-    { name: 'twitter:card', content: 'summary' },
+    { property: 'og:locale', content: isAr.value ? 'ar_AR' : 'fr_FR' },
+    ...(previewImage.value
+      ? [
+          { property: 'og:image', content: previewImage.value },
+          { property: 'og:image:secure_url', content: previewImage.value },
+          { property: 'og:image:alt', content: title.value || 'Frangère' },
+          // The site default's 1200x630 PNG values would be wrong for this
+          // photo: a null content removes the inherited tag.
+          { property: 'og:image:width', content: null },
+          { property: 'og:image:height', content: null },
+          { property: 'og:image:type', content: null },
+          { name: 'twitter:image', content: previewImage.value }
+        ]
+      : []),
+    { name: 'twitter:card', content: 'summary_large_image' },
     { name: 'twitter:title', content: title.value || 'Frangère' },
     { name: 'twitter:description', content: description.value }
   ],
@@ -55,7 +76,7 @@ useHead(() => ({
       {{ t.backHome }}
     </NuxtLink>
 
-    <ArticleImage :image-url="article.imageUrl" :alt="title || ''" class="mb-5" />
+    <ArticleImage :article-id="article.id" :image-url="article.imageUrl" :alt="title || ''" eager class="mb-5" />
 
     <span class="tampon" :class="`tampon--${article.category.key.toLowerCase()}`">{{ categoryLabel }}</span>
 

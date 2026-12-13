@@ -7,7 +7,15 @@ export interface ShareableArticle {
   imageUrl?: string | null
 }
 
-const SITE_URL = 'https://frangere.aaweb.fr'
+export const SITE_URL = 'https://frangere.aaweb.fr'
+
+export function articleUrl(id: string) {
+  return `${SITE_URL}/article/${id}`
+}
+
+export function articleImageUrl(id: string) {
+  return `${SITE_URL}/api/articles/${encodeURIComponent(id)}/image`
+}
 
 export function useShare() {
   const { locale } = useLocale()
@@ -16,60 +24,49 @@ export function useShare() {
     const isAr = locale.value === 'ar'
     const title = isAr ? article.titleAr : article.titleFr || article.titleAr
     const tldr = (isAr ? article.tldrAr : article.tldrFr) || []
-    const url = `${SITE_URL}/article/${article.id}`
+    const url = articleUrl(article.id)
 
-    const bullets = tldr.map((point) => `• ${point}`).join('\n')
+    // WhatsApp's own formatting: *bold* with single asterisks. The AI writes
+    // Markdown **bold**, which WhatsApp would show as literal asterisks.
+    const whatsappBold = (line: string) => line.replace(/\*\*(.+?)\*\*/g, '*$1*')
+    const bullets = tldr.map((point) => `• ${whatsappBold(point.trim())}`).join('\n')
     const readMore = isAr ? 'التفاصيل كاملة عبر فرانجير' : 'Détails complets sur Frangère'
 
     return `📌 ${title}\n\n${bullets}\n\n📖 ${readMore}\n${url}`
   }
 
-  async function tryFetchImageFile(article: ShareableArticle): Promise<File | null> {
-    if (!article.imageUrl) return null
-    try {
-      const res = await fetch(`/api/articles/${article.id}/image`)
-      if (!res.ok) return null
-      const blob = await res.blob()
-      const file = new File([blob], 'frangere-article.jpg', { type: blob.type || 'image/jpeg' })
-      if (navigator.canShare && !navigator.canShare({ files: [file] })) return null
-      return file
-    } catch {
-      return null
-    }
+  function openWhatsApp(text: string) {
+    const href = `https://wa.me/?text=${encodeURIComponent(text)}`
+    const win = window.open(href, '_blank', 'noopener')
+    // Popup blocked (or no new window possible): go there in this tab.
+    if (!win) window.location.href = href
   }
 
+  /**
+   * Shares the article as text with its link. The photo reaches WhatsApp
+   * through the link preview (the article page's og:image), not as an
+   * attached file: attaching a file meant downloading it first, and that
+   * wait made mobile browsers refuse the share sheet (it must open straight
+   * from the tap), while WhatsApp on iPhone dropped the text and link when a
+   * file came with it. navigator.share is therefore called with no await
+   * before it.
+   */
   async function shareArticle(article: ShareableArticle) {
     const text = buildShareText(article)
 
-    if (navigator.share) {
-      // Include the article's real image when the device's share sheet
-      // supports file attachments (most mobile browsers) - falls back to
-      // text-only automatically if the image can't be fetched/attached.
-      const imageFile = await tryFetchImageFile(article)
-
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        await navigator.share(imageFile ? { text, files: [imageFile] } : { text })
+        await navigator.share({ text })
         return
       } catch (err: any) {
         // User closed the share sheet without picking anything - not an error.
         if (err?.name === 'AbortError') return
-        // Some targets reject the files payload outright - retry text-only.
-        if (imageFile) {
-          try {
-            await navigator.share({ text })
-            return
-          } catch (err2: any) {
-            if (err2?.name === 'AbortError') return
-          }
-        }
+        // Otherwise (NotAllowedError, unsupported payload...): fall through.
       }
     }
 
-    // Desktop / unsupported browsers: open WhatsApp Web directly. WhatsApp's
-    // click-to-chat URL scheme only accepts pre-filled text, no way to
-    // attach an image through it - a WhatsApp platform limitation, not
-    // something fixable from our side.
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
+    // Desktop / browsers without a share sheet: WhatsApp click-to-chat.
+    openWhatsApp(text)
   }
 
   return { shareArticle }

@@ -93,7 +93,7 @@ async function fetchArticleDetail(link: string): Promise<{ title: string; body: 
     title: titleMatch ? stripHtml(titleMatch[1]) : '',
     body: paragraphs.join('\n\n'),
     date: dateMatch ? parseFrenchDate(dateMatch[1]) : null,
-    imageUrl: extractOgImage(html)
+    imageUrl: extractOgImage(html, res.url || link)
   }
 }
 
