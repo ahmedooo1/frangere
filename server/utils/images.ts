@@ -33,12 +33,16 @@ export function normalizeImageUrl(raw: string | null | undefined, pageUrl?: stri
   }
 }
 
+// CMS templates sometimes print an unset value into the URL: service-public
+// declares og:image ".../actu/extralarge/null" on every article.
+const PLACEHOLDER = /\/(null|undefined|none|nan|false|0)(\.[a-z0-9]+)?\/?$/i
+
 export function isLikelyPhoto(url: string): boolean {
   let path = url
   try {
     path = new URL(url).pathname
   } catch {}
-  return !NOT_A_PHOTO.test(path)
+  return !NOT_A_PHOTO.test(path) && !PLACEHOLDER.test(path) && path !== '/' && path !== ''
 }
 
 /** Largest candidate of a srcset ("a.jpg 480w, b.jpg 1024w"), else the first. */
@@ -58,18 +62,23 @@ function bestFromSrcset(srcset: string | null | undefined): string | null {
  * og:image / twitter:image from raw HTML (property= or name=, either
  * attribute order), skipping site logos.
  */
-export function extractOgImage(html: string, pageUrl?: string | null): string | null {
+function metaImages(html: string, pageUrl?: string | null): string[] {
   const tags = html.match(/<meta\b[^>]*>/gi) ?? []
+  const found: string[] = []
   for (const key of META_KEYS) {
     for (const tag of tags) {
       const keyMatch = tag.match(/\b(?:property|name|itemprop)\s*=\s*["']([^"']+)["']/i)
       if (!keyMatch || keyMatch[1].toLowerCase() !== key) continue
       const content = tag.match(/\bcontent\s*=\s*["']([^"']*)["']/i)?.[1]
       const url = normalizeImageUrl(content, pageUrl)
-      if (url && isLikelyPhoto(url)) return url
+      if (url && isLikelyPhoto(url)) found.push(url)
     }
   }
-  return null
+  return found
+}
+
+export function extractOgImage(html: string, pageUrl?: string | null): string | null {
+  return metaImages(html, pageUrl)[0] ?? null
 }
 
 function jsonLdImage(document: Document, pageUrl: string): string | null {
@@ -91,7 +100,8 @@ function jsonLdImage(document: Document, pageUrl: string): string | null {
   return null
 }
 
-function bodyImage(document: Document, pageUrl: string): string | null {
+function bodyImages(document: Document, pageUrl: string): string[] {
+  const found: string[] = []
   const roots = [
     ...document.querySelectorAll('article, main, [role="main"], #main, #contenu, .fr-container, .content, .article')
   ]
@@ -108,31 +118,63 @@ function bodyImage(document: Document, pageUrl: string): string | null {
         img.getAttribute('data-lazy-src') ||
         img.getAttribute('src')
       const url = normalizeImageUrl(raw, pageUrl)
-      if (url && isLikelyPhoto(url)) return url
+      if (url && isLikelyPhoto(url)) found.push(url)
     }
     for (const source of scope.querySelectorAll('picture source[srcset]')) {
       const url = normalizeImageUrl(bestFromSrcset(source.getAttribute('srcset')), pageUrl)
-      if (url && isLikelyPhoto(url)) return url
+      if (url && isLikelyPhoto(url)) found.push(url)
     }
   }
-  return null
+  return found
 }
 
 /**
- * The article's real illustration, from the most explicit signal to the
- * least: og:image / twitter:image, JSON-LD "image", link rel=image_src, then
- * the first real photo inside the article body (many official pages show a
- * photo but declare none, or declare only the site logo). We deliberately
- * never generate images: a real photo from the source is more trustworthy
- * than an AI stand-in. Call before Readability, which rewrites the document.
+ * The article's possible illustrations, from the most explicit signal to
+ * the least: og:image / twitter:image, JSON-LD "image", link rel=image_src,
+ * then real photos inside the article body (many official pages show a
+ * photo but declare none, the site logo, or a broken address). We
+ * deliberately never generate images: a real photo from the source is more
+ * trustworthy than an AI stand-in. Call before Readability, which rewrites
+ * the document.
  */
+export function findImageCandidates(document: Document, html: string, pageUrl: string): string[] {
+  const imageSrc = normalizeImageUrl(document.querySelector('link[rel="image_src"]')?.getAttribute('href'), pageUrl)
+  const all = [
+    ...metaImages(html, pageUrl),
+    jsonLdImage(document, pageUrl),
+    imageSrc && isLikelyPhoto(imageSrc) ? imageSrc : null,
+    ...bodyImages(document, pageUrl)
+  ]
+  return [...new Set(all.filter((u): u is string => Boolean(u)))]
+}
+
 export function findArticleImage(document: Document, html: string, pageUrl: string): string | null {
-  const imageSrc = document.querySelector('link[rel="image_src"]')?.getAttribute('href')
-  const linked = normalizeImageUrl(imageSrc, pageUrl)
-  return (
-    extractOgImage(html, pageUrl) ||
-    jsonLdImage(document, pageUrl) ||
-    (linked && isLikelyPhoto(linked) ? linked : null) ||
-    bodyImage(document, pageUrl)
-  )
+  return findImageCandidates(document, html, pageUrl)[0] ?? null
+}
+
+const CHECK_TIMEOUT_MS = 8000
+const MAX_CHECKS = 4
+
+/** True when the address really answers with an image (a declared og:image can be dead). */
+export async function imageWorks(url: string, referer: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'FrangereBot/1.0 (+https://frangere.fr)', Accept: 'image/*', Referer: referer },
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
+    })
+    const ok = res.ok && (res.headers.get('content-type') || '').toLowerCase().startsWith('image/')
+    await res.body?.cancel().catch(() => {})
+    return ok
+  } catch {
+    return false
+  }
+}
+
+/** The first candidate that actually serves an image, checking a few at most. */
+export async function firstWorkingImage(candidates: (string | null | undefined)[], referer: string): Promise<string | null> {
+  const unique = [...new Set(candidates.filter((u): u is string => Boolean(u) && isLikelyPhoto(u!)))]
+  for (const url of unique.slice(0, MAX_CHECKS)) {
+    if (await imageWorks(url, referer)) return url
+  }
+  return null
 }

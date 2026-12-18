@@ -28,7 +28,7 @@ export default defineNitroPlugin(() => {
   // Shortly after each start (so after every deploy), look again for the
   // photo of recent articles that have none, without waiting for the next run.
   setTimeout(() => {
-    fillMissingImages(60)
+    fillMissingImages(200)
       .then((found) => console.log(`[cron] Missing article images: ${found} found`))
       .catch((err) => console.error('[cron] Missing-image pass failed:', err))
   }, 60_000)

@@ -75,7 +75,7 @@ export async function processFeedItem(params: {
   // linked page. Prefer the full extracted text when it's genuinely richer
   // than the teaser; fall back to the teaser on any fetch/parse failure or
   // if extraction came back suspiciously short (nav/boilerplate mis-grab).
-  const page = await fetchArticlePage(item.link)
+  const page = await fetchArticlePage(item.link, [item.imageUrl, item.feedImageUrl])
   const fullText = page.text
   const body = fullText && fullText.length > item.content.length ? fullText : item.content
 
@@ -116,10 +116,10 @@ export async function processFeedItem(params: {
     return
   }
 
-  // The article's real photo: the one the caller already found (backfill
-  // scraper), else the one the feed attaches to the item, else the one found
-  // on the page fetched above for the full text (no extra request).
-  const imageUrl = item.imageUrl || item.feedImageUrl || page.imageUrl || null
+  // The article's real photo, chosen while fetching the page above: the one
+  // the caller already found (backfill) or the feed attaches to the item,
+  // else the best one on the page, each checked to really serve an image.
+  const imageUrl = page.imageUrl
 
   await prisma.article.create({
     data: {
@@ -240,7 +240,9 @@ export async function fillMissingImages(limit = MISSING_IMAGE_BATCH): Promise<nu
   const rows = await prisma.article.findMany({
     where: {
       status: 'PUBLISHED',
-      imageUrl: null,
+      // No photo, or a dead placeholder captured before placeholders were
+      // recognised (service-public's og:image ".../extralarge/null").
+      OR: [{ imageUrl: null }, { imageUrl: { endsWith: '/null' } }, { imageUrl: { endsWith: '/undefined' } }],
       publishedAt: { gte: new Date(Date.now() - MISSING_IMAGE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000) }
     },
     orderBy: { updatedAt: 'asc' },

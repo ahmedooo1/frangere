@@ -1,6 +1,6 @@
 import { JSDOM, VirtualConsole } from 'jsdom'
 import { Readability } from '@mozilla/readability'
-import { findArticleImage } from './images'
+import { findImageCandidates, firstWorkingImage } from './images'
 
 const BOT_USER_AGENT = 'FrangereBot/1.0 (+https://frangere.fr)'
 // Some official sites sit behind a firewall that refuses unknown bots
@@ -56,19 +56,21 @@ export async function fetchArticleHtml(url: string): Promise<{ html: string; fin
  * returns nulls so the caller falls back to the RSS snippet and publishing
  * never depends on it.
  */
-export async function fetchArticlePage(url: string): Promise<ArticlePage> {
+export async function fetchArticlePage(url: string, preferredImages: (string | null | undefined)[] = []): Promise<ArticlePage> {
   const page = await fetchArticleHtml(url)
-  if (!page) return { text: null, imageUrl: null }
+  if (!page) return { text: null, imageUrl: await firstWorkingImage(preferredImages, url) }
+  let candidates: string[] = []
+  let text: string | null = null
   try {
     // Pages' own scripts and CSS are never run or loaded; silence jsdom's
     // CSS parser warnings.
     const dom = new JSDOM(page.html, { url: page.finalUrl, virtualConsole: new VirtualConsole() })
-    const imageUrl = findArticleImage(dom.window.document, page.html, page.finalUrl)
-    const article = new Readability(dom.window.document).parse()
-    return { text: article?.textContent?.trim() || null, imageUrl }
-  } catch {
-    return { text: null, imageUrl: null }
-  }
+    candidates = findImageCandidates(dom.window.document, page.html, page.finalUrl)
+    text = new Readability(dom.window.document).parse()?.textContent?.trim() || null
+  } catch {}
+  // Images the caller already had (from the feed) come first; every
+  // candidate is checked to really serve an image before it is kept.
+  return { text, imageUrl: await firstWorkingImage([...preferredImages, ...candidates], page.finalUrl) }
 }
 
 /** Kept for scripts that only need the text (scripts/regenerate-article.ts). */
