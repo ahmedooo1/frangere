@@ -1,7 +1,9 @@
 import { prisma } from './prisma'
 import { processFeedItem, getRecentTitlesForDuplicateCheck, type PipelineRunSummary } from './pipeline'
 import type { FeedItem } from './rss'
-import { extractOgImage } from './images'
+import { JSDOM, VirtualConsole } from 'jsdom'
+import { findArticleImage } from './images'
+import { fetchArticleHtml } from './article-content'
 import { getGeminiApiKeys } from './ai'
 
 /**
@@ -74,10 +76,19 @@ async function fetchListingLinks(url: string): Promise<{ id: string; link: strin
   return [...seen.values()]
 }
 
+function pageImage(html: string, url: string): string | null {
+  try {
+    const dom = new JSDOM(html, { url, virtualConsole: new VirtualConsole() })
+    return findArticleImage(dom.window.document, html, url)
+  } catch {
+    return null
+  }
+}
+
 async function fetchArticleDetail(link: string): Promise<{ title: string; body: string; date: Date | null; imageUrl: string | null } | null> {
-  const res = await fetch(link, { headers: { 'User-Agent': USER_AGENT } })
-  if (!res.ok) return null
-  const html = await res.text()
+  const page = await fetchArticleHtml(link)
+  if (!page) return null
+  const html = page.html
 
   const titleMatch = html.match(/<h1[^>]*id="titlePage"[^>]*>([^<]*)</)
   const dateMatch = html.match(/data-test="date-page">\s*Publié le\s*(\d{1,2}\s+[a-zéûîôàè]+\s+\d{4})/i)
@@ -93,7 +104,7 @@ async function fetchArticleDetail(link: string): Promise<{ title: string; body: 
     title: titleMatch ? stripHtml(titleMatch[1]) : '',
     body: paragraphs.join('\n\n'),
     date: dateMatch ? parseFrenchDate(dateMatch[1]) : null,
-    imageUrl: extractOgImage(html, res.url || link)
+    imageUrl: pageImage(html, page.finalUrl)
   }
 }
 

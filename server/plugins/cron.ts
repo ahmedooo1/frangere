@@ -1,5 +1,5 @@
 import cron from 'node-cron'
-import { runPipeline } from '../utils/pipeline'
+import { runPipeline, fillMissingImages } from '../utils/pipeline'
 import { getGeminiApiKeys } from '../utils/ai'
 
 // Registers a Node-cron scheduled job when the Nitro server boots.
@@ -24,6 +24,14 @@ export default defineNitroPlugin(() => {
   const finalSchedule = cron.validate(schedule) ? schedule : '0 */6 * * *'
 
   console.log(`[cron] Frangère pipeline scheduled: "${finalSchedule}" (every 6h by default)`)
+
+  // Shortly after each start (so after every deploy), look again for the
+  // photo of recent articles that have none, without waiting for the next run.
+  setTimeout(() => {
+    fillMissingImages(60)
+      .then((found) => console.log(`[cron] Missing article images: ${found} found`))
+      .catch((err) => console.error('[cron] Missing-image pass failed:', err))
+  }, 60_000)
 
   cron.schedule(finalSchedule, async () => {
     console.log('[cron] Running scheduled Frangère pipeline...')

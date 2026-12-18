@@ -1,8 +1,7 @@
 import { prisma } from './prisma'
 import { fetchFeedItems, type FeedItem } from './rss'
 import { processArticleWithAi, getGeminiApiKeys, type CategoryKey } from './ai'
-import { fetchOgImage } from './images'
-import { fetchFullArticleText } from './article-content'
+import { fetchArticlePage } from './article-content'
 
 export interface PipelineRunSummary {
   sourcesProcessed: number
@@ -12,6 +11,7 @@ export interface PipelineRunSummary {
   itemsDuplicate: number
   itemsPending: number
   itemsPublished: number
+  imagesFound?: number
   errors: string[]
 }
 
@@ -75,7 +75,8 @@ export async function processFeedItem(params: {
   // linked page. Prefer the full extracted text when it's genuinely richer
   // than the teaser; fall back to the teaser on any fetch/parse failure or
   // if extraction came back suspiciously short (nav/boilerplate mis-grab).
-  const fullText = await fetchFullArticleText(item.link)
+  const page = await fetchArticlePage(item.link)
+  const fullText = page.text
   const body = fullText && fullText.length > item.content.length ? fullText : item.content
 
   const result = await processArticleWithAi({
@@ -115,11 +116,10 @@ export async function processFeedItem(params: {
     return
   }
 
-  // Only fetch the image for items that actually made it through every
-  // filter above - no point spending a request on something we're not
-  // going to publish. Reuses item.imageUrl if the caller already had it
-  // (backfill), otherwise fetches it now (live RSS pipeline).
-  const imageUrl = item.imageUrl !== undefined ? item.imageUrl : await fetchOgImage(item.link)
+  // The article's real photo: the one the caller already found (backfill
+  // scraper), else the one the feed attaches to the item, else the one found
+  // on the page fetched above for the full text (no extra request).
+  const imageUrl = item.imageUrl || item.feedImageUrl || page.imageUrl || null
 
   await prisma.article.create({
     data: {
@@ -215,5 +215,44 @@ export async function runPipeline(apiKeysOverride?: string[]): Promise<PipelineR
     }
   }
 
+  // Articles published while their photo could not be captured (site
+  // refused the bot, photo only in the page body...): retry a few per run.
+  try {
+    summary.imagesFound = await fillMissingImages()
+  } catch (err: any) {
+    summary.errors.push(`images: ${err?.message || String(err)}`)
+  }
+
   return summary
+}
+
+const MISSING_IMAGE_BATCH = 25
+const MISSING_IMAGE_LOOKBACK_DAYS = 120
+
+/**
+ * Looks again for the photo of recent published articles that have none.
+ * Each attempt updates the row (so updatedAt moves), and rows are taken
+ * oldest-attempt first: articles whose source really has no photo rotate to
+ * the back instead of being retried ahead of the others every run.
+ * Returns how many photos were found.
+ */
+export async function fillMissingImages(limit = MISSING_IMAGE_BATCH): Promise<number> {
+  const rows = await prisma.article.findMany({
+    where: {
+      status: 'PUBLISHED',
+      imageUrl: null,
+      publishedAt: { gte: new Date(Date.now() - MISSING_IMAGE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000) }
+    },
+    orderBy: { updatedAt: 'asc' },
+    take: limit,
+    select: { id: true, sourceUrl: true }
+  })
+  let found = 0
+  for (const row of rows) {
+    const { imageUrl } = await fetchArticlePage(row.sourceUrl)
+    await prisma.article.update({ where: { id: row.id }, data: { imageUrl } })
+    if (imageUrl) found++
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  return found
 }
